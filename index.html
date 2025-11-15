@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nail Tracker — PWA</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#08120b">
+<style>
+  :root{
+    --bg:#000;
+    --panel:#07100a;
+    --muted:#9aa89a;
+    --accent:#0fa15a; /* dark green accent */
+    --accent-2:#0b8b4a;
+    --text:#e6efe6;
+    --card:#0a100b;
+  }
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+  .wrap{max-width:820px;margin:20px auto;padding:18px}
+  header{display:flex;align-items:center;justify-content:space-between}
+  h1{font-size:20px;margin:0}
+  p.sub{margin:6px 0 14px 0;color:var(--muted);font-size:13px}
+  .panel{background:linear-gradient(180deg,var(--panel),var(--card));border-radius:12px;padding:12px;border:1px solid rgba(255,255,255,0.03)}
+  table{width:100%;border-collapse:collapse;margin-top:12px}
+  th,td{padding:10px;border-bottom:1px solid rgba(255,255,255,0.03);text-align:center;font-size:14px}
+  th{color:var(--muted);font-weight:600}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  button.big{flex:1;padding:12px;border-radius:10px;background:linear-gradient(180deg,var(--accent),var(--accent-2));border:0;color:#001100;font-weight:700;font-size:16px}
+  button.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--text);padding:8px 12px;border-radius:8px}
+  .count-btn{background:transparent;border:1px solid rgba(255,255,255,0.04);padding:6px 10px;border-radius:8px;color:var(--text)}
+  input.note{width:95%;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);background:transparent;color:var(--text)}
+  .muted{color:var(--muted);font-size:13px;margin-top:8px}
+  .row-actions{display:flex;gap:6px;align-items:center;justify-content:center}
+  .small{font-size:12px;color:var(--muted)}
+  .top-row{display:flex;gap:12px;align-items:center}
+  .subscribe{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--accent);padding:8px 10px;border-radius:8px}
+  @media (max-width:520px){th,td{font-size:13px;padding:8px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Nail Picking Tracker</h1>
+      <div class="sub">Dark mode • local data saved • smart reminders</div>
+    </div>
+
+    <div class="top-row">
+      <button id="requestNotif" class="subscribe">Enable Reminders</button>
+      <button id="subscribePush" class="ghost">Enable Background Push</button>
+    </div>
+  </header>
+
+  <div class="panel" role="application" aria-labelledby="tracker">
+    <div class="muted">Time displayed in GMT+2 (24h). Entries are stored locally on this device.</div>
+
+    <table id="habitTable" aria-label="tracker">
+      <thead>
+        <tr><th>Date & Time (GMT+2)</th><th>Nails Picked</th><th>Notes</th><th></th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <div class="controls">
+      <button id="addBtn" class="big">➕ Add Entry (Now)</button>
+      <button id="clearAll" class="ghost">Delete All</button>
+      <div style="min-width:8px"></div>
+    </div>
+
+    <div class="small" style="margin-top:10px">
+      Tip: Add entries as they happen. The app will remind you if you didn’t add an entry today.
+    </div>
+  </div>
+</div>
+
+<script>
+/* --------------------------
+   Utilities (GMT+2 formatting)
+   -------------------------- */
+function nowGMT2() {
+  const d = new Date();
+  const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
+  const g = new Date(utc + 2 * 3600000);
+  const Y = g.getFullYear();
+  const M = String(g.getMonth()+1).padStart(2,'0');
+  const D = String(g.getDate()).padStart(2,'0');
+  const h = String(g.getHours()).padStart(2,'0');
+  const m = String(g.getMinutes()).padStart(2,'0');
+  return {iso:`${Y}-${M}-${D} ${h}:${m}`, dayKey:`${Y}-${M}-${D}`};
+}
+
+/* --------------------------
+   Storage (persistent)
+   -------------------------- */
+const STORAGE_KEY = 'nail-tracker-pwa-v2';
+function loadEntries() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); }
+  catch(e){ return []; }
+}
+function saveEntries(arr){ localStorage.setItem(STORAGE_KEY, JSON.stringify(arr)); }
+
+/* --------------------------
+   Render rows
+   -------------------------- */
+const tbody = document.querySelector('#habitTable tbody');
+
+function render() {
+  const entries = loadEntries();
+  tbody.innerHTML = '';
+  entries.forEach((entry, idx) => {
+    const tr = document.createElement('tr');
+
+    // Date
+    const tdDate = document.createElement('td'); tdDate.textContent = entry.datetime; tr.appendChild(tdDate);
+
+    // Nails picked with + / -
+    const tdCount = document.createElement('td');
+    const minus = document.createElement('button'); minus.className='count-btn'; minus.textContent='➖';
+    const span = document.createElement('span'); span.textContent = entry.count; span.style.margin='0 8px';
+    const plus = document.createElement('button'); plus.className='count-btn'; plus.textContent='➕';
+    minus.addEventListener('click', () => { if(entry.count>0) entry.count--; saveAndRender(entries); });
+    plus.addEventListener('click', () => { entry.count++; saveAndRender(entries); });
+    tdCount.appendChild(minus); tdCount.appendChild(span); tdCount.appendChild(plus);
+    tr.appendChild(tdCount);
+
+    // Notes input
+    const tdNotes = document.createElement('td');
+    const input = document.createElement('input'); input.type='text'; input.className='note'; input.value = entry.notes || '';
+    input.placeholder='Notes...';
+    input.addEventListener('change', () => { entry.notes = input.value; saveAndRender(entries); });
+    tdNotes.appendChild(input); tr.appendChild(tdNotes);
+
+    // Actions
+    const tdActions = document.createElement('td');
+    const del = document.createElement('button'); del.className='ghost'; del.textContent='Delete';
+    del.addEventListener('click', () => { entries.splice(idx,1); saveAndRender(entries); });
+    tdActions.appendChild(del); tr.appendChild(tdActions);
+
+    tbody.appendChild(tr);
+  });
+}
+
+function saveAndRender(arr){ saveEntries(arr); render(); }
+
+/* --------------------------
+   Add / clear functions
+   -------------------------- */
+document.getElementById('addBtn').addEventListener('click', () => {
+  const e = loadEntries();
+  const now = nowGMT2();
+  e.unshift({ datetime: now.iso, count: 0, notes: '' });
+  saveAndRender(e);
+  // If push background is enabled, POST to server (optional) - handled elsewhere
+});
+
+document.getElementById('clearAll').addEventListener('click', () => {
+  if(confirm('Delete all entries? This cannot be undone on this device.')) {
+    saveEntries([]); render();
+  }
+});
+
+/* --------------------------
+   Smart reminder when app opens
+   -------------------------- */
+async function ensureNotificationPermission(){
+  if(!('Notification' in window)) return false;
+  if(Notification.permission === 'granted') return true;
+  if(Notification.permission === 'denied') return false;
+  const p = await Notification.requestPermission();
+  return p === 'granted';
+}
+
+async function smartCheckAndNotifyIfNoEntryToday(){
+  const arr = loadEntries();
+  const key = nowGMT2().dayKey;
+  const hasToday = arr.some(it => it.datetime.startsWith(key));
+  if(!hasToday){
+    const ok = await ensureNotificationPermission();
+    if(!ok) return;
+    // If service worker is active prefer SW showNotification:
+    if(navigator.serviceWorker && navigator.serviceWorker.ready){
+      try{
+        const reg = await navigator.serviceWorker.ready;
+        if(reg.showNotification) {
+          reg.showNotification('Reminder — add today’s entry', {
+            body: "You haven't logged today. Open the tracker and add an entry.",
+            tag: 'nail-reminder',
+            renotify: true,
+            data: {url: location.href}
+          });
+          return;
+        }
+      } catch(e){ /* fallback below */ }
+    }
+    // fallback
+    new Notification("Reminder — add today's entry", { body: "You haven't logged today. Open the tracker to add an entry." });
+  }
+}
+
+/* --------------------------
+   Service worker registration
+   -------------------------- */
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('/service-worker.js').catch(()=>{ console.warn('SW reg failed'); });
+}
+
+/* --------------------------
+   OPTIONAL: Background Push subscription (requires server VAPID key)
+   -------------------------- */
+const pushBtn = document.getElementById('subscribePush');
+const requestBtn = document.getElementById('requestNotif');
+pushBtn.addEventListener('click', async () => {
+  // This triggers the flow to subscribe to push messages.
+  // You need to host a server that accepts subscription info and stores it (see README below).
+  const publicVapidKey = prompt('Paste your VAPID public key here (base64 url) — or cancel to abort.','');
+  if(!publicVapidKey) return alert('You cancelled — background push requires a server-side key.');
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicVapidKey)
+    });
+    // send subscription to your server so it can push later
+    const r = await fetch('/subscribe', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});
+    if(r.ok) alert('Subscribed for background push. Server accepted subscription.');
+    else alert('Subscription sent but server responded with error. Check server logs.');
+  } catch(err){
+    console.error(err); alert('Push subscription failed — make sure site is HTTPS and the key is correct.');
+  }
+});
+
+// Request in-app notification permission button
+requestBtn.addEventListener('click', async () => {
+  const ok = await ensureNotificationPermission();
+  alert(ok ? 'Notifications allowed — you will be reminded when opening the app.' : 'Notifications blocked or unavailable.');
+});
+
+/* --------------------------
+   Helpers
+   -------------------------- */
+function urlBase64ToUint8Array(base64String) {
+  // from web-push examples
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) { outputArray[i] = rawData.charCodeAt(i); }
+  return outputArray;
+}
+
+/* --------------------------
+   Init
+   -------------------------- */
+render();
+setTimeout(() => { smartCheckAndNotifyIfNoEntryToday(); }, 900);
+</script>
+</body>
+</html>
